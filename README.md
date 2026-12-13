@@ -36,7 +36,9 @@ claude auth login
 exit
 ```
 
-4. Start the sandbox server and pair T3 Code Android.
+4. Start the sandbox server and connect from the T3 Code Android app or an Android browser.
+
+**Option A: T3 Code Android app**
 
 ```sh
 t3-termux start
@@ -44,6 +46,14 @@ t3-termux pair
 ```
 
 `t3-termux pair` mints a one-time pairing token for `http://127.0.0.1:3773`, copies the Pairing URL to the Android clipboard (via `termux-clipboard-set` or OSC 52), and opens **Add environment** (`t3code://connections/new?mode=direct`) in T3 Code Android. Store builds intentionally block deep-link autofill for security, so paste the Pairing URL into the **Address** field (T3 Code Android splits it into **Address** and **Code** automatically) and tap the checkmark.
+
+**Option B: Android browser (Chrome, Firefox, Brave)**
+
+```sh
+t3-termux web
+```
+
+`t3-termux web` starts the server if needed, mints a one-time pairing link (`http://127.0.0.1:3773/pair#token=...`), and opens T3 Code's built-in web app in your default Android browser so it signs in automatically with zero copy-paste. You can also use **Add to Home screen** in Android Chrome to install it as a full-screen web app. Pass `t3-termux web --no-pair` later once your browser session cookie is saved.
 
 ## Run WebApps and test in the browser
 
@@ -80,7 +90,8 @@ Because Android shares `127.0.0.1` across apps, any WebApp bound to `127.0.0.1:<
 | `t3-termux restart` | Stop and start the sandbox server. |
 | `t3-termux status [--json]` | Report sandbox install state, PID, health endpoint, and environment id. |
 | `t3-termux logs [-f] [-n <lines>]` | Print or follow server logs. |
-| `t3-termux pair [--variant production\|preview\|development] [--no-open] [--json]` | Mint a one-time pairing token and open the T3 Code Android app. |
+| `t3-termux pair [--browser] [--variant production\|preview\|development] [--no-open] [--json]` | Mint a one-time pairing token and open T3 Code Android (or the Android browser with `--browser`). |
+| `t3-termux web [--no-start] [--no-pair] [--no-open] [--json]` | Start the server if stopped and open T3 Code's built-in Web UI signed in inside your Android browser. |
 | `t3-termux connect [args...]` | Run `t3 connect` inside the sandbox if you also want remote T3 Connect access. |
 | `t3-termux browser setup\|status\|test [port\|url]` | Configure, inspect, or smoke-test headless browser and WebApp support. |
 | `t3-termux ports` | List listening TCP ports inside the sandbox. |

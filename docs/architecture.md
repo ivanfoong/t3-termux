@@ -27,7 +27,8 @@ The tradeoff is `ptrace` syscall overhead from `proot` and ~300 MB of rootfs sto
 
 - `t3 serve` binds `127.0.0.1:3773` by default. No port is exposed on Wi-Fi or cellular interfaces unless `T3_TERMUX_LAN=true` or `--lan` is set.
 - T3 Code Android permits cleartext HTTP in its Android `network_security_config.xml` and exposes the **Add Environment** screen at `t3code://connections/new?mode=direct` (`t3code://pair` is desktop-only, and Play Store mobile builds intentionally ignore `pairingUrl` query parameters in deep links for security).
-- `t3-termux pair` runs `t3 auth pairing create --base-url http://127.0.0.1:<port> --json` inside the sandbox, copies `pairUrl` to the Android clipboard when `termux-clipboard-set` is installed, and launches `t3code://connections/new?mode=direct` via `am start` (falling back to `termux-open-url`). Pasting `pairUrl` into the Host field fills both Host and Code in one step.
+- `t3-termux pair` runs `t3 auth pairing create --base-url http://127.0.0.1:<port> --json` inside the sandbox, copies `pairUrl` to the Android clipboard (via `termux-clipboard-set` or OSC 52), and launches `t3code://connections/new?mode=direct` via `am start` (falling back to `termux-open-url`). Pasting `pairUrl` into the **Address** field fills both Address and Code in one step.
+- `t3 serve` also serves T3 Code's built-in PWA web UI directly at `http://127.0.0.1:<port>/`. Because `http://127.0.0.1` is a W3C secure context in Android browsers, `crypto.subtle`, WebSockets, and session cookies all work without TLS. `t3-termux web` (and `t3-termux pair --browser`) opens `http://127.0.0.1:<port>/pair#token=...` directly in the default Android browser so it pairs and signs in automatically without manual paste.
 
 ## WebApp hosting and headless browser debugging
 

@@ -55,8 +55,9 @@ Setup and lifecycle:
   update                    Update t3 inside the sandbox and restart if running
   uninstall [--purge]       Stop server and remove hooks (--purge removes rootfs and state)
 
-Android mobile pairing:
-  pair [options]            Mint a pairing token and open T3 Code Android to pair
+Android mobile pairing and browser UI:
+  pair [options]            Mint a pairing token and open T3 Code Android (--browser opens Android browser)
+  web [options]             Start server if needed and open T3 Code Web UI signed in inside Android browser
   connect [args...]         Run 't3 connect' inside the sandbox for remote access
 
 WebApp and browser debugging:
@@ -171,6 +172,7 @@ main() {
     status) t3t_lifecycle_status "$@" ;;
     logs) t3t_lifecycle_logs "$@" ;;
     pair) t3t_cmd_pair "$@" ;;
+    web) t3t_cmd_web "$@" ;;
     connect) t3t_cmd_connect "$@" ;;
     browser) t3t_cmd_browser "$@" ;;
     ports) t3t_cmd_ports "$@" ;;

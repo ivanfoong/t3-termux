@@ -175,6 +175,26 @@ assert_contains "$pair_json" '"token":"tok_secret_123"' "pair json token"
 assert_contains "$pair_json" '"appLink":"t3code://connections/new?mode=direct"' "pair json appLink"
 [ ! -s "$AM_LOG" ] || { printf 'pair --json should not launch am\n' >&2; exit 1; }
 
+# 3b. `web` opens the authenticated /pair#token=... URL directly in Android browser (without -p com.t3tools.t3code).
+: > "$AM_LOG"
+web_out="$(t3t_cmd_web)"
+assert_contains "$web_out" "Web URL:      http://127.0.0.1:${FREE_PORT}/pair#token=tok_secret_123" "web prints pairing URL"
+web_am="$(cat "$AM_LOG")"
+assert_contains "$web_am" "http://127.0.0.1:${FREE_PORT}/pair#token=tok_secret_123" "web opens pairing URL via am"
+case "$web_am" in
+  *com.t3tools.t3code*) printf 'web should open Android browser, not T3 native package\n' >&2; exit 1 ;;
+esac
+
+# 3c. `web --no-pair --json` returns base URL without minting a token.
+web_nopair="$(t3t_cmd_web --no-pair --json)"
+assert_contains "$web_nopair" "\"url\":\"http://127.0.0.1:${FREE_PORT}/\"" "web --no-pair url"
+assert_contains "$web_nopair" '"paired":false' "web --no-pair flag"
+
+# 3d. `pair --browser` also opens the browser directly with the pairing URL.
+: > "$AM_LOG"
+t3t_cmd_pair --browser >/dev/null
+assert_contains "$(cat "$AM_LOG")" "http://127.0.0.1:${FREE_PORT}/pair#token=tok_secret_123" "pair --browser opens browser url"
+
 # 4. Browser status and built-in WebApp smoke test pass.
 browser_status="$(t3t_cmd_browser status)"
 assert_contains "$browser_status" "T3CODE_SERVER_BROWSER_SANDBOX=0" "browser sandbox env"

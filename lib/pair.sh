@@ -56,12 +56,42 @@ t3t_pair_build_app_link() {
   fi
 }
 
+t3t_active_host_port() {
+  T3T_ACTIVE_HOST="$T3_TERMUX_HOST"
+  T3T_ACTIVE_PORT="$T3_TERMUX_PORT"
+  if t3t_reconcile_running_pid >/dev/null 2>&1; then
+    T3T_ACTIVE_HOST="$(t3t_read_meta_field HOST || printf '%s' "$T3_TERMUX_HOST")"
+    T3T_ACTIVE_PORT="$(t3t_read_meta_field PORT || printf '%s' "$T3_TERMUX_PORT")"
+  fi
+}
+
+t3t_mint_pairing() {
+  local base_url="$1"
+  local ttl="$2"
+  local label="$3"
+
+  local issued_json
+  issued_json="$(t3t_sandbox_exec_user '
+    t3 auth pairing create --base-url "$1" --ttl "$2" --label "$3" --json
+  ' "$base_url" "$ttl" "$label")"
+
+  T3T_PAIR_TOKEN="$(t3t_json_string_field "$issued_json" credential)"
+  T3T_PAIR_URL="$(t3t_json_string_field "$issued_json" pairUrl)"
+  T3T_PAIR_EXPIRES_AT="$(t3t_json_string_field "$issued_json" expiresAt)"
+
+  [ -n "$T3T_PAIR_TOKEN" ] || t3t_die "failed to parse pairing token from t3 auth pairing create"
+  if [ -z "$T3T_PAIR_URL" ]; then
+    T3T_PAIR_URL="${base_url}/pair#token=${T3T_PAIR_TOKEN}"
+  fi
+}
+
 t3t_cmd_pair() {
   local ttl="10m"
   local label="T3 Android (Termux)"
   local variant="$T3_TERMUX_APP_VARIANT"
   local override_host=""
   local auto_open="true"
+  local browser_mode="false"
   local json_mode="false"
 
   while [ $# -gt 0 ]; do
@@ -70,6 +100,7 @@ t3t_cmd_pair() {
       --label) shift; [ $# -gt 0 ] || t3t_die "--label requires a value"; label="$1"; shift ;;
       --variant) shift; [ $# -gt 0 ] || t3t_die "--variant requires a value"; variant="$1"; shift ;;
       --host) shift; [ $# -gt 0 ] || t3t_die "--host requires a value"; override_host="$1"; shift ;;
+      --browser) browser_mode="true"; label="Android Browser (Termux)"; shift ;;
       --no-open) auto_open="false"; shift ;;
       --json) json_mode="true"; auto_open="false"; shift ;;
       *) t3t_die "unknown pair option: $1" ;;
@@ -82,40 +113,25 @@ t3t_cmd_pair() {
 
   t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
 
-  local host="$T3_TERMUX_HOST"
-  local port="$T3_TERMUX_PORT"
-  if t3t_reconcile_running_pid >/dev/null 2>&1; then
-    host="$(t3t_read_meta_field HOST || printf '%s' "$T3_TERMUX_HOST")"
-    port="$(t3t_read_meta_field PORT || printf '%s' "$T3_TERMUX_PORT")"
-  fi
-
+  t3t_active_host_port
   local probe_base_url
-  probe_base_url="$(t3t_base_url "$host" "$port")"
+  probe_base_url="$(t3t_base_url "$T3T_ACTIVE_HOST" "$T3T_ACTIVE_PORT")"
 
-  if ! t3t_sandbox_probe_health "$host" "$port" >/dev/null 2>&1; then
+  if ! t3t_sandbox_probe_health "$T3T_ACTIVE_HOST" "$T3T_ACTIVE_PORT" >/dev/null 2>&1; then
     t3t_die "no healthy T3 Code server at ${probe_base_url}. Run 't3-termux start' first."
   fi
 
   local base_url="$probe_base_url"
   if [ -n "$override_host" ]; then
     t3t_is_safe_host "$override_host" || t3t_die "invalid --host '${override_host}'"
-    base_url="$(t3t_base_url "$override_host" "$port")"
+    base_url="$(t3t_base_url "$override_host" "$T3T_ACTIVE_PORT")"
   fi
 
-  local issued_json
-  issued_json="$(t3t_sandbox_exec_user '
-    t3 auth pairing create --base-url "$1" --ttl "$2" --label "$3" --json
-  ' "$base_url" "$ttl" "$label")"
-
-  local token pair_url expires_at app_link
-  token="$(t3t_json_string_field "$issued_json" credential)"
-  pair_url="$(t3t_json_string_field "$issued_json" pairUrl)"
-  expires_at="$(t3t_json_string_field "$issued_json" expiresAt)"
-
-  [ -n "$token" ] || t3t_die "failed to parse pairing token from t3 auth pairing create"
-  if [ -z "$pair_url" ]; then
-    pair_url="${base_url}/pair#token=${token}"
-  fi
+  t3t_mint_pairing "$base_url" "$ttl" "$label"
+  local token="$T3T_PAIR_TOKEN"
+  local pair_url="$T3T_PAIR_URL"
+  local expires_at="$T3T_PAIR_EXPIRES_AT"
+  local app_link
   app_link="$(t3t_pair_build_app_link "$pair_url" "$variant")"
 
   if [ "$json_mode" = "true" ]; then
@@ -133,25 +149,113 @@ t3t_cmd_pair() {
 
   local opened="false"
   if [ "$auto_open" = "true" ]; then
-    if t3t_open_android_url "$app_link" "$android_pkg"; then
+    if [ "$browser_mode" = "true" ]; then
+      if t3t_open_android_url "$pair_url"; then
+        opened="true"
+      fi
+    elif t3t_open_android_url "$app_link" "$android_pkg"; then
       opened="true"
     fi
   fi
 
-  if [ "$opened" = "true" ]; then
-    t3t_log "Opened Add environment in T3 Code Android (${android_pkg})."
-  fi
-  if [ "$copied" = "true" ]; then
-    t3t_log "Copied Pairing URL to clipboard. Paste it into the Address field (fills Address and Code), then tap the checkmark."
+  if [ "$browser_mode" = "true" ]; then
+    if [ "$opened" = "true" ]; then
+      t3t_log "Opened T3 Code Web UI in Android browser (signed in automatically via Pairing URL)."
+    else
+      t3t_log "Open the Pairing URL below in your Android browser to sign in to T3 Code Web UI."
+    fi
   else
-    t3t_log "Copy the Pairing URL below and paste it into the Address field in T3 Code Android (fills Address and Code), then tap the checkmark."
+    if [ "$opened" = "true" ]; then
+      t3t_log "Opened Add environment in T3 Code Android (${android_pkg})."
+    fi
+    if [ "$copied" = "true" ]; then
+      t3t_log "Copied Pairing URL to clipboard. Paste it into the Address field (fills Address and Code), then tap the checkmark."
+    else
+      t3t_log "Copy the Pairing URL below and paste it into the Address field in T3 Code Android (fills Address and Code), then tap the checkmark."
+    fi
   fi
 
   printf '\n'
   printf 'Address:      %s\n' "$base_url"
   printf 'Code:         %s\n' "$token"
   printf 'Pairing URL:  %s\n' "$pair_url"
-  printf 'App link:     %s\n' "$app_link"
+  if [ "$browser_mode" != "true" ]; then
+    printf 'App link:     %s\n' "$app_link"
+  fi
+  if [ -n "$expires_at" ]; then
+    printf 'Expires:      %s\n' "$expires_at"
+  fi
+  printf '\n'
+}
+
+t3t_cmd_web() {
+  local ttl="10m"
+  local label="Android Browser (Termux)"
+  local override_host=""
+  local auto_start="true"
+  local mint_pair="true"
+  local auto_open="true"
+  local json_mode="false"
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ttl) shift; [ $# -gt 0 ] || t3t_die "--ttl requires a value"; ttl="$1"; shift ;;
+      --label) shift; [ $# -gt 0 ] || t3t_die "--label requires a value"; label="$1"; shift ;;
+      --host) shift; [ $# -gt 0 ] || t3t_die "--host requires a value"; override_host="$1"; shift ;;
+      --no-start) auto_start="false"; shift ;;
+      --no-pair) mint_pair="false"; shift ;;
+      --no-open) auto_open="false"; shift ;;
+      --json) json_mode="true"; auto_open="false"; shift ;;
+      *) t3t_die "unknown web option: $1" ;;
+    esac
+  done
+
+  t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
+
+  t3t_active_host_port
+  if ! t3t_sandbox_probe_health "$T3T_ACTIVE_HOST" "$T3T_ACTIVE_PORT" >/dev/null 2>&1; then
+    if [ "$auto_start" = "true" ]; then
+      t3t_lifecycle_start
+      t3t_active_host_port
+    else
+      t3t_die "no healthy T3 Code server at $(t3t_base_url "$T3T_ACTIVE_HOST" "$T3T_ACTIVE_PORT"). Run 't3-termux start' first."
+    fi
+  fi
+
+  local base_url
+  if [ -n "$override_host" ]; then
+    t3t_is_safe_host "$override_host" || t3t_die "invalid --host '${override_host}'"
+    base_url="$(t3t_base_url "$override_host" "$T3T_ACTIVE_PORT")"
+  else
+    base_url="$(t3t_base_url "$T3T_ACTIVE_HOST" "$T3T_ACTIVE_PORT")"
+  fi
+
+  local target_url="${base_url}/"
+  local token="" expires_at=""
+  if [ "$mint_pair" = "true" ]; then
+    t3t_mint_pairing "$base_url" "$ttl" "$label"
+    target_url="$T3T_PAIR_URL"
+    token="$T3T_PAIR_TOKEN"
+    expires_at="$T3T_PAIR_EXPIRES_AT"
+  fi
+
+  if [ "$json_mode" = "true" ]; then
+    printf '{"url":"%s","baseUrl":"%s","paired":%s,"token":"%s","expiresAt":"%s"}\n' \
+      "$(t3t_json_escape "$target_url")" "$(t3t_json_escape "$base_url")" \
+      "$mint_pair" "$(t3t_json_escape "$token")" "$(t3t_json_escape "$expires_at")"
+    return 0
+  fi
+
+  t3t_copy_clipboard "$target_url" >/dev/null 2>&1 || true
+
+  if [ "$auto_open" = "true" ] && t3t_open_android_url "$target_url"; then
+    t3t_log "Opened T3 Code Web UI in Android browser."
+  else
+    t3t_log "Open this URL in your Android browser:"
+  fi
+
+  printf '\n'
+  printf 'Web URL:      %s\n' "$target_url"
   if [ -n "$expires_at" ]; then
     printf 'Expires:      %s\n' "$expires_at"
   fi

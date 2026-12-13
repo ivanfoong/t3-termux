@@ -109,6 +109,12 @@ assert_contains "$pair_json" '"token":"' "real pair token"
 assert_contains "$pair_json" "\"pairUrl\":\"http://127.0.0.1:${FREE_PORT}/pair#token=" "real pairUrl"
 assert_contains "$pair_json" '"appLink":"t3code://connections/new?mode=direct"' "real pair deep link"
 
+# 3b. Verify `web --json` mints a browser pairing URL whose HTTP endpoint serves T3 Code Web UI.
+web_json="$("${CLI[@]}" web --json --ttl 5m)"
+assert_contains "$web_json" "\"url\":\"http://127.0.0.1:${FREE_PORT}/pair#token=" "real web pairing url"
+web_html="$(curl -fsS --max-time 3 "http://127.0.0.1:${FREE_PORT}/pair")"
+assert_contains "$web_html" "<!doctype html>" "real t3 serves web UI HTML at /pair"
+
 # 4. Verify WebApp smoke test and port listing against the real server.
 browser_test="$("${CLI[@]}" browser test)"
 assert_contains "$browser_test" "HTTP probe:     PASS" "real webapp smoke test"
