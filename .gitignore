@@ -1,0 +1,9 @@
+# Local secrets and pairing tokens. Never commit them.
+.env
+*.token
+*.pem
+*.key
+
+# Temporary test artifacts and local audit logs
+.audit/
+*.tmp

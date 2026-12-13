@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# t3-termux: run T3 Code inside a Termux proot-distro Linux sandbox for T3 Android mobile,
+# with built-in WebApp hosting and headless browser debugging/testing support.
+set -euo pipefail
+
+T3_TERMUX_VERSION="0.1.0"
+
+t3t_resolve_root() {
+  local src="${BASH_SOURCE[0]}"
+  while [ -L "$src" ]; do
+    local dir
+    dir="$(CDPATH='' cd -P -- "$(dirname -- "$src")" && pwd)"
+    src="$(readlink "$src")"
+    case "$src" in
+      /*) ;;
+      *) src="${dir}/${src}" ;;
+    esac
+  done
+  CDPATH='' cd -P -- "$(dirname -- "$src")/.." && pwd
+}
+
+T3T_ROOT_DIR="$(t3t_resolve_root)"
+T3T_LIB_DIR="${T3T_ROOT_DIR}/lib"
+T3T_BIN_PATH="${T3T_ROOT_DIR}/bin/t3-termux"
+export T3T_ROOT_DIR T3T_LIB_DIR T3T_BIN_PATH
+
+# shellcheck source=../lib/common.sh
+source "${T3T_LIB_DIR}/common.sh"
+# shellcheck source=../lib/sandbox.sh
+source "${T3T_LIB_DIR}/sandbox.sh"
+# shellcheck source=../lib/lifecycle.sh
+source "${T3T_LIB_DIR}/lifecycle.sh"
+# shellcheck source=../lib/pair.sh
+source "${T3T_LIB_DIR}/pair.sh"
+# shellcheck source=../lib/browser.sh
+source "${T3T_LIB_DIR}/browser.sh"
+# shellcheck source=../lib/doctor.sh
+source "${T3T_LIB_DIR}/doctor.sh"
+
+t3t_usage() {
+  cat <<EOF
+t3-termux ${T3_TERMUX_VERSION}
+Run T3 Code in a Termux Linux sandbox for T3 Android mobile, with WebApp and browser testing support.
+
+Usage:
+  t3-termux [--config <path>] <command> [options]
+
+Setup and lifecycle:
+  setup [options]           Install Linux sandbox, WebApp tools, browser libs, and t3 CLI
+  start [options]           Start the T3 Code server in the sandbox (127.0.0.1:3773)
+  stop                      Stop the T3 Code sandbox server
+  restart [options]         Restart the T3 Code sandbox server
+  status [--json]           Show sandbox and server health status
+  logs [-f] [-n <lines>]    Show or follow server logs
+  update                    Update t3 inside the sandbox and restart if running
+  uninstall [--purge]       Stop server and remove hooks (--purge removes rootfs and state)
+
+Android mobile pairing:
+  pair [options]            Mint a pairing token and open T3 Code Android to pair
+  connect [args...]         Run 't3 connect' inside the sandbox for remote access
+
+WebApp and browser debugging:
+  browser setup             Install headless Chromium libraries/fonts and enable agent browser access
+  browser status            Show headless browser, font, /dev/shm, and runtime status
+  browser test [port|url]   Verify WebApp serving and headless Chromium rendering
+  ports                     List active listening TCP ports inside the sandbox
+  open <port|url>           Open a sandbox WebApp URL in your Android browser
+
+Sandbox access and integration:
+  shell                     Open an interactive shell inside the Linux sandbox
+  exec <cmd...>             Run a command inside the Linux sandbox as the sandbox user
+  t3 <args...>              Pass any command directly to 't3' inside the sandbox
+  service <install|uninstall|status>  Manage termux-services (runit) background service
+  boot <install|uninstall|status>     Manage Termux:Boot auto-start hook
+  doctor                    Check Termux, Android, sandbox, WebApp, browser, and provider health
+  version                   Print t3-termux version
+  help                      Show this help message
+EOF
+}
+
+t3t_cmd_update() {
+  t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
+  local was_running="false"
+  if t3t_reconcile_running_pid >/dev/null 2>&1; then
+    was_running="true"
+  fi
+  t3t_log "Updating t3 inside sandbox..."
+  if ! t3t_sandbox_exec_user 't3 update --yes'; then
+    t3t_warn "'t3 update' failed; reinstalling via official installer..."
+    t3t_sandbox_install_t3 "true"
+  fi
+  if [ "$was_running" = "true" ]; then
+    t3t_lifecycle_restart
+  fi
+}
+
+t3t_cmd_uninstall() {
+  local purge="false"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --purge) purge="true"; shift ;;
+      *) t3t_die "unknown uninstall option: $1" ;;
+    esac
+  done
+  t3t_lifecycle_stop
+  t3t_lifecycle_service uninstall >/dev/null 2>&1 || true
+  t3t_lifecycle_boot uninstall >/dev/null 2>&1 || true
+  if [ "$purge" = "true" ]; then
+    if t3t_sandbox_is_installed && command -v proot-distro >/dev/null 2>&1; then
+      t3t_log "Removing proot-distro rootfs '${T3_TERMUX_DISTRO}'..."
+      proot-distro remove "$T3_TERMUX_DISTRO"
+    fi
+    rm -rf "$T3_TERMUX_STATE_DIR"
+    rm -f "$T3_TERMUX_CONFIG"
+    t3t_log "Removed sandbox rootfs, state directory, and config."
+  else
+    t3t_log "Stopped server and removed service/boot hooks. Pass --purge to also delete the Linux sandbox rootfs."
+  fi
+}
+
+main() {
+  local explicit_config=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --config)
+        shift
+        [ $# -gt 0 ] || t3t_die "--config requires a path"
+        explicit_config="$1"
+        shift
+        ;;
+      -h | --help)
+        t3t_usage
+        exit 0
+        ;;
+      -v | --version)
+        printf 't3-termux %s\n' "$T3_TERMUX_VERSION"
+        exit 0
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+
+  local cmd="${1:-help}"
+  shift || true
+
+  case "$cmd" in
+    help)
+      t3t_usage
+      exit 0
+      ;;
+    version)
+      printf 't3-termux %s\n' "$T3_TERMUX_VERSION"
+      exit 0
+      ;;
+  esac
+
+  if [ -n "$explicit_config" ]; then
+    t3t_load_config "$explicit_config"
+  else
+    t3t_load_config
+  fi
+  t3t_validate_config
+
+  case "$cmd" in
+    setup) t3t_sandbox_setup "$@" ;;
+    start) t3t_lifecycle_start "$@" ;;
+    stop) t3t_lifecycle_stop "$@" ;;
+    restart) t3t_lifecycle_restart "$@" ;;
+    status) t3t_lifecycle_status "$@" ;;
+    logs) t3t_lifecycle_logs "$@" ;;
+    pair) t3t_cmd_pair "$@" ;;
+    connect) t3t_cmd_connect "$@" ;;
+    browser) t3t_cmd_browser "$@" ;;
+    ports) t3t_cmd_ports "$@" ;;
+    open) t3t_cmd_open "$@" ;;
+    shell) t3t_sandbox_open_shell "$@" ;;
+    exec)
+      [ $# -ge 1 ] || t3t_die "usage: t3-termux exec <command> [args...]"
+      t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
+      t3t_sandbox_exec_user 'exec "$@"' "$@"
+      ;;
+    t3)
+      t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
+      t3t_sandbox_exec_user 'exec t3 "$@"' "$@"
+      ;;
+    service) t3t_lifecycle_service "$@" ;;
+    boot) t3t_lifecycle_boot "$@" ;;
+    doctor) t3t_cmd_doctor "$@" ;;
+    update) t3t_cmd_update "$@" ;;
+    uninstall) t3t_cmd_uninstall "$@" ;;
+    *)
+      t3t_die "unknown command '${cmd}'. Run 't3-termux help' for usage."
+      ;;
+  esac
+}
+
+main "$@"
