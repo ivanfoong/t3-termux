@@ -26,8 +26,8 @@ The tradeoff is `ptrace` syscall overhead from `proot` and ~300 MB of rootfs sto
 `proot` does not isolate the network namespace, and Android apps on the same phone share the loopback interface (`127.0.0.1`).
 
 - `t3 serve` binds `127.0.0.1:3773` by default. No port is exposed on Wi-Fi or cellular interfaces unless `T3_TERMUX_LAN=true` or `--lan` is set.
-- T3 Code Android permits cleartext HTTP in its Android `network_security_config.xml` and handles the `t3code://pair?pairingUrl=...` deep link (`t3code-preview://` and `t3code-dev://` for preview and development builds).
-- `t3-termux pair` runs `t3 auth pairing create --base-url http://127.0.0.1:<port> --json` inside the sandbox, percent-encodes `pairUrl`, and launches Android's `am start -a android.intent.action.VIEW` intent (falling back to `termux-open-url`) so pairing finishes in one step.
+- T3 Code Android permits cleartext HTTP in its Android `network_security_config.xml` and exposes the **Add Environment** screen at `t3code://connections/new?mode=direct` (`t3code://pair` is desktop-only, and Play Store mobile builds intentionally ignore `pairingUrl` query parameters in deep links for security).
+- `t3-termux pair` runs `t3 auth pairing create --base-url http://127.0.0.1:<port> --json` inside the sandbox, copies `pairUrl` to the Android clipboard when `termux-clipboard-set` is installed, and launches `t3code://connections/new?mode=direct` via `am start` (falling back to `termux-open-url`). Pasting `pairUrl` into the Host field fills both Host and Code in one step.
 
 ## WebApp hosting and headless browser debugging
 

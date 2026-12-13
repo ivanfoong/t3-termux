@@ -43,7 +43,7 @@ t3-termux start
 t3-termux pair
 ```
 
-`t3-termux pair` mints a one-time pairing token for `http://127.0.0.1:3773` and launches `t3code://pair?pairingUrl=...` in the T3 Code Android app. If Android does not open the app automatically, copy the printed host and token into **Settings > Environments** in T3 Code Android.
+`t3-termux pair` mints a one-time pairing token for `http://127.0.0.1:3773`, copies the Pairing URL to the Android clipboard when `termux-clipboard-set` is available, and opens **Add Environment** (`t3code://connections/new?mode=direct`) in T3 Code Android. Paste the Pairing URL into the **Host** field (T3 Code Android fills both Host and Code automatically) and tap Add.
 
 ## Run WebApps and test in the browser
 

@@ -23,20 +23,36 @@ t3t_open_android_url() {
   return 1
 }
 
+t3t_copy_clipboard() {
+  local text="$1"
+  if command -v termux-clipboard-set >/dev/null 2>&1; then
+    printf '%s' "$text" | termux-clipboard-set >/dev/null 2>&1 && return 0
+  fi
+  return 1
+}
+
 t3t_pair_build_app_link() {
   local pair_url="$1"
   local variant="${2:-$T3_TERMUX_APP_VARIANT}"
-  local scheme encoded
+  local scheme
   scheme="$(t3t_app_scheme_for_variant "$variant")" ||
     t3t_die "invalid app variant '${variant}' (expected production, preview, or development)"
-  encoded="$(t3t_urlencode "$pair_url")"
-  printf '%s://pair?pairingUrl=%s' "$scheme" "$encoded"
+  # T3 Code Android routes Add Environment at `connections/new` (not `pair`, which is desktop-only).
+  # Store builds intentionally ignore `pairingUrl` query params for security, so only dev builds include it.
+  if [ "$variant" = "development" ]; then
+    local encoded
+    encoded="$(t3t_urlencode "$pair_url")"
+    printf '%s://connections/new?mode=direct&pairingUrl=%s' "$scheme" "$encoded"
+  else
+    printf '%s://connections/new?mode=direct' "$scheme"
+  fi
 }
 
 t3t_cmd_pair() {
   local ttl="10m"
   local label="T3 Android (Termux)"
   local variant="$T3_TERMUX_APP_VARIANT"
+  local override_host=""
   local auto_open="true"
   local json_mode="false"
 
@@ -45,6 +61,7 @@ t3t_cmd_pair() {
       --ttl) shift; [ $# -gt 0 ] || t3t_die "--ttl requires a value"; ttl="$1"; shift ;;
       --label) shift; [ $# -gt 0 ] || t3t_die "--label requires a value"; label="$1"; shift ;;
       --variant) shift; [ $# -gt 0 ] || t3t_die "--variant requires a value"; variant="$1"; shift ;;
+      --host) shift; [ $# -gt 0 ] || t3t_die "--host requires a value"; override_host="$1"; shift ;;
       --no-open) auto_open="false"; shift ;;
       --json) json_mode="true"; auto_open="false"; shift ;;
       *) t3t_die "unknown pair option: $1" ;;
@@ -64,11 +81,17 @@ t3t_cmd_pair() {
     port="$(t3t_read_meta_field PORT || printf '%s' "$T3_TERMUX_PORT")"
   fi
 
-  local base_url
-  base_url="$(t3t_base_url "$host" "$port")"
+  local probe_base_url
+  probe_base_url="$(t3t_base_url "$host" "$port")"
 
   if ! t3t_sandbox_probe_health "$host" "$port" >/dev/null 2>&1; then
-    t3t_die "no healthy T3 Code server at ${base_url}. Run 't3-termux start' first."
+    t3t_die "no healthy T3 Code server at ${probe_base_url}. Run 't3-termux start' first."
+  fi
+
+  local base_url="$probe_base_url"
+  if [ -n "$override_host" ]; then
+    t3t_is_safe_host "$override_host" || t3t_die "invalid --host '${override_host}'"
+    base_url="$(t3t_base_url "$override_host" "$port")"
   fi
 
   local issued_json
@@ -95,6 +118,11 @@ t3t_cmd_pair() {
     return 0
   fi
 
+  local copied="false"
+  if t3t_copy_clipboard "$pair_url"; then
+    copied="true"
+  fi
+
   local opened="false"
   if [ "$auto_open" = "true" ]; then
     if t3t_open_android_url "$app_link" "$android_pkg"; then
@@ -103,9 +131,12 @@ t3t_cmd_pair() {
   fi
 
   if [ "$opened" = "true" ]; then
-    t3t_log "Opened T3 Code Android (${android_pkg}) to complete pairing."
+    t3t_log "Opened Add Environment in T3 Code Android (${android_pkg})."
+  fi
+  if [ "$copied" = "true" ]; then
+    t3t_log "Copied Pairing URL to clipboard. Paste it into the Host field (fills Host and Code), then tap Add."
   else
-    t3t_log "Copy the App link or enter Host and Token manually in T3 Code Android."
+    t3t_log "Copy the Pairing URL below and paste it into the Host field in T3 Code Android (fills Host and Code)."
   fi
 
   printf '\n'

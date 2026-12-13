@@ -106,7 +106,8 @@ assert_contains "$status_json" '"environmentId":"' "real t3 environmentId"
 pair_json="$("${CLI[@]}" pair --json --ttl 5m --label "E2E Android")"
 assert_contains "$pair_json" "\"host\":\"http://127.0.0.1:${FREE_PORT}\"" "real pair host"
 assert_contains "$pair_json" '"token":"' "real pair token"
-assert_contains "$pair_json" "\"appLink\":\"t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A${FREE_PORT}%2Fpair%23token%3D" "real pair deep link"
+assert_contains "$pair_json" "\"pairUrl\":\"http://127.0.0.1:${FREE_PORT}/pair#token=" "real pairUrl"
+assert_contains "$pair_json" '"appLink":"t3code://connections/new?mode=direct"' "real pair deep link"
 
 # 4. Verify WebApp smoke test and port listing against the real server.
 browser_test="$("${CLI[@]}" browser test)"

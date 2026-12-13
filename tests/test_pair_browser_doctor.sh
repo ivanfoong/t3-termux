@@ -149,27 +149,30 @@ export TERMUX_VERSION="0.118.1"
 t3t_load_config "$T3_TERMUX_CONFIG"
 t3t_validate_config
 
-# 1. Deep-link builder matches T3 Android scheme and RFC 3986 encoding.
+# 1. Deep-link builder targets T3 Android's connections/new?mode=direct route.
 link="$(t3t_pair_build_app_link "http://127.0.0.1:${FREE_PORT}/pair#token=tok_secret_123" production)"
-assert_eq "t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A${FREE_PORT}%2Fpair%23token%3Dtok_secret_123" "$link" "prod app link"
+assert_eq "t3code://connections/new?mode=direct" "$link" "prod app link"
 
 preview_link="$(t3t_pair_build_app_link "http://127.0.0.1:${FREE_PORT}/pair#token=x" preview)"
-assert_contains "$preview_link" "t3code-preview://pair?pairingUrl=" "preview scheme"
+assert_eq "t3code-preview://connections/new?mode=direct" "$preview_link" "preview app link"
+
+dev_link="$(t3t_pair_build_app_link "http://127.0.0.1:${FREE_PORT}/pair#token=tok_secret_123" development)"
+assert_eq "t3code-dev://connections/new?mode=direct&pairingUrl=http%3A%2F%2F127.0.0.1%3A${FREE_PORT}%2Fpair%23token%3Dtok_secret_123" "$dev_link" "dev app link"
 
 # 2. Pair command mints token, launches Android intent via `am start`, and prints details.
 pair_out="$(t3t_cmd_pair)"
 assert_contains "$pair_out" "Token:        tok_secret_123" "pair token output"
-assert_contains "$pair_out" "t3code://pair?pairingUrl=" "pair app link output"
+assert_contains "$pair_out" "t3code://connections/new?mode=direct" "pair app link output"
 am_call="$(cat "$AM_LOG")"
 assert_contains "$am_call" "android.intent.action.VIEW" "am start intent"
 assert_contains "$am_call" "com.t3tools.t3code" "am target package"
-assert_contains "$am_call" "t3code://pair?pairingUrl=" "am deep link payload"
+assert_contains "$am_call" "t3code://connections/new?mode=direct" "am deep link payload"
 
 # 3. Pair --json returns structured JSON and does not launch `am`.
 : > "$AM_LOG"
 pair_json="$(t3t_cmd_pair --json)"
 assert_contains "$pair_json" '"token":"tok_secret_123"' "pair json token"
-assert_contains "$pair_json" '"appLink":"t3code://pair?pairingUrl=' "pair json appLink"
+assert_contains "$pair_json" '"appLink":"t3code://connections/new?mode=direct"' "pair json appLink"
 [ ! -s "$AM_LOG" ] || { printf 'pair --json should not launch am\n' >&2; exit 1; }
 
 # 4. Browser status and built-in WebApp smoke test pass.
