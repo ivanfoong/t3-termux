@@ -34,7 +34,7 @@ The tradeoff is `ptrace` syscall overhead from `proot` and ~300 MB of rootfs sto
 T3 Code's built-in server browser uses Google Chrome for Testing's `linux-arm64` `chrome-headless-shell`, driven by bundled `playwright-core`, and streams tabs to the T3 Code Android app. Running that browser inside Termux `proot` requires four pieces that `t3-termux` wires together:
 
 1. **Shared libraries and fonts.** `t3-termux setup` (and `t3-termux browser setup`) installs Chromium's Debian runtime libraries (selecting `t64` or legacy package names via `apt-cache policy`) plus `fontconfig` and `fonts-liberation`. Without fonts, Chromium starts and renders blank text.
-2. **Writable `/dev/shm`.** Android does not mount a Linux `/dev/shm` inside `proot`. `t3-termux` binds `$T3_TERMUX_STATE_DIR/shm` to `/dev/shm` so Chromium renderer processes do not crash.
+2. **Writable `/dev/shm`.** Modern `proot-distro` (`containers/<name>/rootfs`) mounts its own `containers/<name>/shm` at `/dev/shm` automatically. On legacy `proot-distro` (`installed-rootfs/<name>`), `t3-termux` binds `$T3_TERMUX_STATE_DIR/shm` to `/dev/shm` so Chromium renderer processes do not crash.
 3. **Browser sandbox flag.** User namespaces and Chromium's SUID sandbox are unavailable inside `proot`. `t3-termux` exports `T3CODE_SERVER_BROWSER_SANDBOX=0` in the server environment.
 4. **Agent browser access and port discovery.** `t3-termux` sets `"enableAgentBrowserAccess": true` in `$T3CODE_HOME/userdata/settings.json` and installs `lsof` and `iproute2` so T3 Code discovers WebApp dev servers even when Android SELinux restricts `/proc/net/tcp`.
 

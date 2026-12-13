@@ -89,15 +89,16 @@ t3t_run_server_command() {
   local lan="$3"
   local use_exec="${4:-true}"
   t3t_require_proot_distro
+  t3t_sandbox_prepare_login_args
   t3t_sandbox_prepare_binds
   t3t_serve_args "$host" "$port" "$lan"
   local env_block
   env_block="$(t3t_sandbox_env_block)"
   if [ "$use_exec" = "true" ]; then
-    exec proot-distro login "$T3_TERMUX_DISTRO" --isolated --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
+    exec proot-distro "${T3T_LOGIN_ARGS[@]}" --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
       -- /bin/bash -euo pipefail -c "${env_block}"$'\n''exec t3 "$@"' _ "${T3T_SERVE_ARGS[@]}"
   else
-    proot-distro login "$T3_TERMUX_DISTRO" --isolated --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
+    proot-distro "${T3T_LOGIN_ARGS[@]}" --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
       -- /bin/bash -euo pipefail -c "${env_block}"$'\n''exec t3 "$@"' _ "${T3T_SERVE_ARGS[@]}"
   fi
 }

@@ -6,20 +6,61 @@ t3t_is_termux() {
   [ -n "${TERMUX_VERSION:-}" ] || [ -d "/data/data/com.termux/files/usr" ]
 }
 
-t3t_sandbox_rootfs_dir() {
-  local base="${T3_TERMUX_PROOT_ROOTFS_BASE:-${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs}"
+t3t_proot_runtime_dir() {
+  if [ -n "${T3_TERMUX_PROOT_RUNTIME_DIR:-}" ]; then
+    printf '%s' "$T3_TERMUX_PROOT_RUNTIME_DIR"
+  elif t3t_is_termux; then
+    printf '%s/var/lib/proot-distro' "${PREFIX:-/data/data/com.termux/files/usr}"
+  else
+    printf '%s/proot-distro' "${XDG_DATA_HOME:-$HOME/.local/share}"
+  fi
+}
+
+t3t_sandbox_modern_rootfs_dir() {
+  printf '%s/containers/%s/rootfs' "$(t3t_proot_runtime_dir)" "$T3_TERMUX_DISTRO"
+}
+
+t3t_sandbox_legacy_rootfs_dir() {
+  local base="${T3_TERMUX_PROOT_ROOTFS_BASE:-$(t3t_proot_runtime_dir)/installed-rootfs}"
   printf '%s/%s' "$base" "$T3_TERMUX_DISTRO"
 }
 
+t3t_sandbox_is_modern_proot() {
+  [ -d "$(t3t_sandbox_modern_rootfs_dir)" ]
+}
+
+t3t_sandbox_rootfs_dir() {
+  local modern
+  modern="$(t3t_sandbox_modern_rootfs_dir)"
+  if [ -d "$modern" ]; then
+    printf '%s' "$modern"
+  else
+    t3t_sandbox_legacy_rootfs_dir
+  fi
+}
+
 t3t_sandbox_is_installed() {
-  local rootfs
-  rootfs="$(t3t_sandbox_rootfs_dir)"
-  [ -d "$rootfs" ] && { [ -f "$rootfs/etc/os-release" ] || [ -e "$rootfs/bin/sh" ]; }
+  if [ -z "${T3_TERMUX_PROOT_ROOTFS_BASE:-}" ] && command -v proot-distro >/dev/null 2>&1; then
+    local listed=""
+    if listed="$(proot-distro list --quiet 2>/dev/null)"; then
+      if printf '%s\n' "$listed" | grep -qxF "$T3_TERMUX_DISTRO"; then
+        return 0
+      fi
+    fi
+  fi
+  if t3t_sandbox_is_modern_proot; then
+    return 0
+  fi
+  local legacy
+  legacy="$(t3t_sandbox_legacy_rootfs_dir)"
+  [ -d "$legacy" ] && { [ -d "$legacy/etc" ] || [ -d "$legacy/bin" ] || [ -d "$legacy/usr" ]; }
 }
 
 t3t_sandbox_prepare_binds() {
   T3T_BIND_ARGS=()
-  if [ "$T3_TERMUX_BROWSER_ENABLED" = "true" ]; then
+  # Modern proot-distro automatically binds containers/<name>/shm to /dev/shm;
+  # only add our own /dev/shm bind on legacy proot-distro to avoid overlap warnings.
+  if [ "$T3_TERMUX_BROWSER_ENABLED" = "true" ] && ! t3t_sandbox_is_modern_proot; then
     local shm_dir="${T3_TERMUX_STATE_DIR}/shm"
     mkdir -p "$shm_dir"
     chmod 1777 "$shm_dir" 2>/dev/null || chmod 0755 "$shm_dir" 2>/dev/null || true
@@ -43,6 +84,13 @@ t3t_sandbox_prepare_binds() {
       [ -n "$entry" ] || continue
       T3T_BIND_ARGS+=(--bind "$entry")
     done
+  fi
+}
+
+t3t_sandbox_prepare_login_args() {
+  T3T_LOGIN_ARGS=(login "$T3_TERMUX_DISTRO")
+  if t3t_is_termux; then
+    T3T_LOGIN_ARGS+=(--isolated)
   fi
 }
 
@@ -75,28 +123,31 @@ t3t_sandbox_exec_root() {
   local script="$1"
   shift
   t3t_require_proot_distro
+  t3t_sandbox_prepare_login_args
   t3t_sandbox_prepare_binds
-  proot-distro login "$T3_TERMUX_DISTRO" --isolated "${T3T_BIND_ARGS[@]}" -- /bin/sh -eu -c "$script" _ "$@"
+  proot-distro "${T3T_LOGIN_ARGS[@]}" "${T3T_BIND_ARGS[@]}" -- /bin/sh -eu -c "$script" _ "$@"
 }
 
 t3t_sandbox_exec_user() {
   local script="$1"
   shift
   t3t_require_proot_distro
+  t3t_sandbox_prepare_login_args
   t3t_sandbox_prepare_binds
   local env_block
   env_block="$(t3t_sandbox_env_block)"
-  proot-distro login "$T3_TERMUX_DISTRO" --isolated --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
+  proot-distro "${T3T_LOGIN_ARGS[@]}" --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
     -- /bin/bash -euo pipefail -c "${env_block}"$'\n'"${script}" _ "$@"
 }
 
 t3t_sandbox_open_shell() {
   t3t_require_proot_distro
   t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
+  t3t_sandbox_prepare_login_args
   t3t_sandbox_prepare_binds
   local env_block
   env_block="$(t3t_sandbox_env_block)"
-  exec proot-distro login "$T3_TERMUX_DISTRO" --isolated --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
+  exec proot-distro "${T3T_LOGIN_ARGS[@]}" --user "$T3_TERMUX_USER" "${T3T_BIND_ARGS[@]}" \
     -- /bin/bash -lc "${env_block}"$'\n'"cd $(t3t_shell_quote "$T3_TERMUX_WORKSPACE") 2>/dev/null || cd \"\$HOME\"; exec /bin/bash -i"
 }
 

@@ -105,7 +105,42 @@ t3t_sandbox_setup --port 3999 --name "Pixel Sandbox"
 install_count_after="$(grep -c '^install debian$' "$FAKE_LOG")"
 assert_eq "1" "$install_count_after" "setup is idempotent on distro install"
 
-# 4. Health probe succeeds against a real local HTTP server returning environmentId.
+# 4. Modern proot-distro layout (containers/<name>/rootfs + `list --quiet`) is detected
+# and skips the redundant /dev/shm bind.
+MODERN_RUNTIME="$TMP_DIR/modern-proot"
+mkdir -p "$MODERN_RUNTIME/containers/debian/rootfs"
+(
+  unset T3_TERMUX_PROOT_ROOTFS_BASE
+  export T3_TERMUX_PROOT_RUNTIME_DIR="$MODERN_RUNTIME"
+  t3t_sandbox_is_modern_proot || { printf 'modern proot layout not detected\n' >&2; exit 1; }
+  t3t_sandbox_is_installed || { printf 'modern container not detected as installed\n' >&2; exit 1; }
+  T3_TERMUX_BROWSER_ENABLED="true"
+  t3t_sandbox_prepare_binds
+  case "${T3T_BIND_ARGS[*]:-}" in
+    *:/dev/shm*) printf 'modern proot should not add duplicate /dev/shm bind\n' >&2; exit 1 ;;
+  esac
+)
+
+# 4b. `proot-distro list --quiet` detection works even when custom storage dirs differ.
+LIST_ONLY_BIN="$TMP_DIR/list-only-bin"
+mkdir -p "$LIST_ONLY_BIN"
+cat > "$LIST_ONLY_BIN/proot-distro" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "list" ] && [ "${2:-}" = "--quiet" ]; then
+  printf 'alpine\ndebian\n'
+  exit 0
+fi
+exit 1
+EOF
+chmod +x "$LIST_ONLY_BIN/proot-distro"
+(
+  unset T3_TERMUX_PROOT_ROOTFS_BASE
+  export T3_TERMUX_PROOT_RUNTIME_DIR="$TMP_DIR/empty-runtime"
+  export PATH="$LIST_ONLY_BIN:$PATH"
+  t3t_sandbox_is_installed || { printf 'list --quiet detection failed\n' >&2; exit 1; }
+)
+
+# 5. Health probe succeeds against a real local HTTP server returning environmentId.
 python3 - "$TMP_DIR/port" <<'PY' &
 import http.server, json, socketserver, sys
 class H(http.server.BaseHTTPRequestHandler):
