@@ -7,15 +7,15 @@ t3t_open_android_url() {
   local android_pkg="${2:-}"
   if command -v am >/dev/null 2>&1; then
     if [ -n "$android_pkg" ]; then
-      if am start -a android.intent.action.VIEW -d "$url" -p "$android_pkg" >/dev/null 2>&1; then
-        return 0
-      fi
+      # Do not fall back to an unpinned intent when a specific package was requested.
+      am start -a android.intent.action.VIEW -d "$url" -p "$android_pkg" >/dev/null 2>&1
+      return $?
     fi
     if am start -a android.intent.action.VIEW -d "$url" >/dev/null 2>&1; then
       return 0
     fi
   fi
-  if command -v termux-open-url >/dev/null 2>&1; then
+  if [ -z "$android_pkg" ] && command -v termux-open-url >/dev/null 2>&1; then
     if termux-open-url "$url" >/dev/null 2>&1; then
       return 0
     fi
@@ -59,9 +59,10 @@ t3t_pair_build_app_link() {
 t3t_active_host_port() {
   T3T_ACTIVE_HOST="$T3_TERMUX_HOST"
   T3T_ACTIVE_PORT="$T3_TERMUX_PORT"
-  if t3t_reconcile_running_pid >/dev/null 2>&1; then
-    T3T_ACTIVE_HOST="$(t3t_read_meta_field HOST || printf '%s' "$T3_TERMUX_HOST")"
-    T3T_ACTIVE_PORT="$(t3t_read_meta_field PORT || printf '%s' "$T3_TERMUX_PORT")"
+  T3T_TRACKED_PID=""
+  if T3T_TRACKED_PID="$(t3t_reconcile_running_pid)"; then
+    T3T_ACTIVE_HOST="$(t3t_read_meta_host)"
+    T3T_ACTIVE_PORT="$(t3t_read_meta_port)"
   fi
 }
 
@@ -91,6 +92,7 @@ t3t_cmd_pair() {
   local variant="$T3_TERMUX_APP_VARIANT"
   local override_host=""
   local auto_open="true"
+  local copy_clipboard="true"
   local browser_mode="false"
   local json_mode="false"
 
@@ -101,11 +103,15 @@ t3t_cmd_pair() {
       --variant) shift; [ $# -gt 0 ] || t3t_die "--variant requires a value"; variant="$1"; shift ;;
       --host) shift; [ $# -gt 0 ] || t3t_die "--host requires a value"; override_host="$1"; shift ;;
       --browser) browser_mode="true"; label="Android Browser (Termux)"; shift ;;
+      --no-clipboard) copy_clipboard="false"; shift ;;
       --no-open) auto_open="false"; shift ;;
-      --json) json_mode="true"; auto_open="false"; shift ;;
+      --json) json_mode="true"; auto_open="false"; copy_clipboard="false"; shift ;;
       *) t3t_die "unknown pair option: $1" ;;
     esac
   done
+
+  t3t_is_valid_ttl "$ttl" || t3t_die "invalid --ttl '${ttl}' (expected format like 5m, 1h, 30s)"
+  ! t3t_has_control_chars "$label" || t3t_die "--label must not contain control characters"
 
   local android_pkg
   android_pkg="$(t3t_android_package_for_variant "$variant")" ||
@@ -120,11 +126,17 @@ t3t_cmd_pair() {
   if ! t3t_sandbox_probe_health "$T3T_ACTIVE_HOST" "$T3T_ACTIVE_PORT" >/dev/null 2>&1; then
     t3t_die "no healthy T3 Code server at ${probe_base_url}. Run 't3-termux start' first."
   fi
+  if [ -z "$T3T_TRACKED_PID" ]; then
+    t3t_warn "Health endpoint answered at ${probe_base_url}, but no tracked t3-termux PID is active (expected only under runit/foreground mode; verify no other app is bound to port ${T3T_ACTIVE_PORT})."
+  fi
 
   local base_url="$probe_base_url"
   if [ -n "$override_host" ]; then
     t3t_is_safe_host "$override_host" || t3t_die "invalid --host '${override_host}'"
     base_url="$(t3t_base_url "$override_host" "$T3T_ACTIVE_PORT")"
+    if ! t3t_is_loopback_host "$override_host"; then
+      t3t_warn "Pairing URL uses non-loopback cleartext HTTP (${base_url}). Prefer Tailscale or 't3-termux connect' on untrusted Wi-Fi."
+    fi
   fi
 
   t3t_mint_pairing "$base_url" "$ttl" "$label"
@@ -143,7 +155,7 @@ t3t_cmd_pair() {
   fi
 
   local copied="false"
-  if t3t_copy_clipboard "$pair_url"; then
+  if [ "$copy_clipboard" = "true" ] && t3t_copy_clipboard "$pair_url"; then
     copied="true"
   fi
 
@@ -195,6 +207,7 @@ t3t_cmd_web() {
   local auto_start="true"
   local mint_pair="true"
   local auto_open="true"
+  local copy_clipboard="true"
   local json_mode="false"
 
   while [ $# -gt 0 ]; do
@@ -204,11 +217,15 @@ t3t_cmd_web() {
       --host) shift; [ $# -gt 0 ] || t3t_die "--host requires a value"; override_host="$1"; shift ;;
       --no-start) auto_start="false"; shift ;;
       --no-pair) mint_pair="false"; shift ;;
+      --no-clipboard) copy_clipboard="false"; shift ;;
       --no-open) auto_open="false"; shift ;;
-      --json) json_mode="true"; auto_open="false"; shift ;;
+      --json) json_mode="true"; auto_open="false"; copy_clipboard="false"; shift ;;
       *) t3t_die "unknown web option: $1" ;;
     esac
   done
+
+  t3t_is_valid_ttl "$ttl" || t3t_die "invalid --ttl '${ttl}' (expected format like 5m, 1h, 30s)"
+  ! t3t_has_control_chars "$label" || t3t_die "--label must not contain control characters"
 
   t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
 
@@ -246,7 +263,9 @@ t3t_cmd_web() {
     return 0
   fi
 
-  t3t_copy_clipboard "$target_url" >/dev/null 2>&1 || true
+  if [ "$copy_clipboard" = "true" ]; then
+    t3t_copy_clipboard "$target_url" >/dev/null 2>&1 || true
+  fi
 
   if [ "$auto_open" = "true" ] && t3t_open_android_url "$target_url"; then
     t3t_log "Opened T3 Code Web UI in Android browser."

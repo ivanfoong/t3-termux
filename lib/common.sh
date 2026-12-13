@@ -53,19 +53,99 @@ t3t_is_port() {
   [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
-t3t_is_safe_name() {
-  # Linux distro and username token: lowercase letters, digits, underscore, hyphen.
+t3t_has_control_chars() {
   case "$1" in
-    '' | -* | *[!a-zA-Z0-9_.-]*) return 1 ;;
-    *) return 0 ;;
+    *$'\n'* | *$'\r'*) return 0 ;;
   esac
+  printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'
+}
+
+t3t_is_safe_name() {
+  # POSIX portable lowercase distro/user token; rejects '.', '..', leading '-', and uppercase.
+  [[ "$1" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
 }
 
 t3t_is_safe_host() {
   case "$1" in
-    '' | *[!a-zA-Z0-9.:_-]*) return 1 ;;
+    '' | -* | *[!a-zA-Z0-9.:_-]*) return 1 ;;
     *) return 0 ;;
   esac
+}
+
+t3t_is_safe_https_url() {
+  local u="$1"
+  ! t3t_has_control_chars "$u" || return 1
+  case "$u" in
+    https://*[[:space:]]* | https://) return 1 ;;
+    https://*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+t3t_is_safe_managed_dir() {
+  local path="$1"
+  [ -n "$path" ] || return 1
+  ! t3t_has_control_chars "$path" || return 1
+  case "$path" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  local norm="$path"
+  while [ "${norm%/}" != "$norm" ] && [ "$norm" != "/" ]; do
+    norm="${norm%/}"
+  done
+  case "$norm" in
+    / | */.. | */../*) return 1 ;;
+  esac
+  if [ -n "${HOME:-}" ] && [ "$norm" = "${HOME%/}" ]; then
+    return 1
+  fi
+  if [ -n "${PREFIX:-}" ] && [ "$norm" = "${PREFIX%/}" ]; then
+    return 1
+  fi
+  return 0
+}
+
+t3t_is_positive_int() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]]
+}
+
+t3t_is_valid_ttl() {
+  [[ "$1" =~ ^[1-9][0-9]*[smhd]$ ]]
+}
+
+t3t_is_loopback_host() {
+  local h="${1#[}"
+  h="${h%]}"
+  case "$h" in
+    localhost | ::1 | 127.*)
+      if [[ "$h" == 127.* ]]; then
+        [[ "$h" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]
+      else
+        return 0
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+t3t_is_loopback_url() {
+  local url="$1"
+  local rest="${url#http://}"
+  if [ "$rest" = "$url" ]; then
+    rest="${url#https://}"
+    [ "$rest" != "$url" ] || return 1
+  fi
+  local authority="${rest%%/*}"
+  authority="${authority%%\?*}"
+  authority="${authority%%#*}"
+  local host="$authority"
+  if [[ "$authority" == \[*\]* ]]; then
+    host="${authority%%]*}]"
+  else
+    host="${authority%%:*}"
+  fi
+  t3t_is_loopback_host "$host"
 }
 
 t3t_app_scheme_for_variant() {
@@ -171,6 +251,10 @@ t3t_load_config() {
 }
 
 t3t_validate_config() {
+  t3t_is_safe_managed_dir "$T3_TERMUX_STATE_DIR" ||
+    t3t_die "invalid or unsafe T3_TERMUX_STATE_DIR: '${T3_TERMUX_STATE_DIR}'"
+  ! t3t_has_control_chars "$T3_TERMUX_CONFIG" && [ -n "$T3_TERMUX_CONFIG" ] && [ "$T3_TERMUX_CONFIG" != "/" ] ||
+    t3t_die "invalid T3_TERMUX_CONFIG: '${T3_TERMUX_CONFIG}'"
   t3t_is_safe_name "$T3_TERMUX_DISTRO" || t3t_die "invalid T3_TERMUX_DISTRO: '${T3_TERMUX_DISTRO}'"
   t3t_is_safe_name "$T3_TERMUX_USER" || t3t_die "invalid T3_TERMUX_USER: '${T3_TERMUX_USER}'"
   [ "$T3_TERMUX_USER" != "root" ] || t3t_die "T3_TERMUX_USER must be a non-root user"
@@ -182,26 +266,51 @@ t3t_validate_config() {
   t3t_is_bool "$T3_TERMUX_BIND_TERMUX_HOME" || t3t_die "invalid T3_TERMUX_BIND_TERMUX_HOME: '${T3_TERMUX_BIND_TERMUX_HOME}' (expected true or false)"
   t3t_is_bool "$T3_TERMUX_BROWSER_ENABLED" || t3t_die "invalid T3_TERMUX_BROWSER_ENABLED: '${T3_TERMUX_BROWSER_ENABLED}' (expected true or false)"
   t3t_is_bool "$T3_TERMUX_WEBAPP_TOOLS" || t3t_die "invalid T3_TERMUX_WEBAPP_TOOLS: '${T3_TERMUX_WEBAPP_TOOLS}' (expected true or false)"
+  ! t3t_has_control_chars "$T3_TERMUX_ENV_NAME" ||
+    t3t_die "T3_TERMUX_ENV_NAME must not contain control characters"
+  case "$T3_TERMUX_ENV_NAME" in
+    *'"'* | *'\') t3t_die "T3_TERMUX_ENV_NAME must not contain double quotes or a trailing backslash" ;;
+  esac
+  if [ -n "$T3_TERMUX_T3_VERSION" ]; then
+    [[ "$T3_TERMUX_T3_VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] ||
+      t3t_die "invalid T3_TERMUX_T3_VERSION: '${T3_TERMUX_T3_VERSION}'"
+  fi
+  t3t_is_safe_https_url "$T3_TERMUX_INSTALL_URL" ||
+    t3t_die "invalid T3_TERMUX_INSTALL_URL: '${T3_TERMUX_INSTALL_URL}' (must be an https:// URL with no whitespace)"
   case "$T3_TERMUX_T3_CHANNEL" in
     stable | nightly | preview) ;;
     *) t3t_die "invalid T3_TERMUX_T3_CHANNEL: '${T3_TERMUX_T3_CHANNEL}' (expected stable, nightly, or preview)" ;;
   esac
   t3t_app_scheme_for_variant "$T3_TERMUX_APP_VARIANT" >/dev/null ||
     t3t_die "invalid T3_TERMUX_APP_VARIANT: '${T3_TERMUX_APP_VARIANT}' (expected production, preview, or development)"
+  ! t3t_has_control_chars "$T3_TERMUX_WORKSPACE" ||
+    t3t_die "T3_TERMUX_WORKSPACE must not contain control characters"
   case "$T3_TERMUX_WORKSPACE" in
     /*) ;;
     *) t3t_die "T3_TERMUX_WORKSPACE must be an absolute sandbox path: '${T3_TERMUX_WORKSPACE}'" ;;
   esac
+  case "$T3_TERMUX_WORKSPACE" in
+    */.. | */../*) t3t_die "T3_TERMUX_WORKSPACE must not contain '..' segments: '${T3_TERMUX_WORKSPACE}'" ;;
+  esac
   if [ -n "$T3_TERMUX_EXTRA_BINDS" ]; then
+    ! t3t_has_control_chars "$T3_TERMUX_EXTRA_BINDS" ||
+      t3t_die "T3_TERMUX_EXTRA_BINDS must not contain control characters"
+    local -a bind_entries=()
     local entry host_path guest_path
-    local IFS=','
-    for entry in $T3_TERMUX_EXTRA_BINDS; do
+    IFS=',' read -r -a bind_entries <<< "$T3_TERMUX_EXTRA_BINDS"
+    for entry in "${bind_entries[@]}"; do
       [ -n "$entry" ] || continue
+      case "$entry" in
+        *[[:space:]]*) t3t_die "invalid T3_TERMUX_EXTRA_BINDS entry '${entry}': whitespace is not allowed" ;;
+      esac
       if [[ "$entry" != *:* ]]; then
         t3t_die "invalid T3_TERMUX_EXTRA_BINDS entry '${entry}': expected host_path:guest_path"
       fi
       host_path="${entry%%:*}"
       guest_path="${entry#*:}"
+      if [[ "$guest_path" == *:* ]]; then
+        t3t_die "invalid T3_TERMUX_EXTRA_BINDS entry '${entry}': too many colons"
+      fi
       case "$host_path:$guest_path" in
         /*:/*) ;;
         *) t3t_die "invalid T3_TERMUX_EXTRA_BINDS entry '${entry}': both paths must be absolute" ;;
@@ -214,13 +323,16 @@ t3t_write_file_atomic() {
   local target="$1"
   local content="$2"
   local mode="${3:-0644}"
+  local dir_mode="${4:-0700}"
   local dir tmp
   dir="$(dirname -- "$target")"
   mkdir -p "$dir"
+  chmod "$dir_mode" "$dir" 2>/dev/null || true
   tmp="$(mktemp "${dir}/.tmp.XXXXXX")"
-  printf '%s' "$content" > "$tmp"
-  chmod "$mode" "$tmp"
-  mv -f "$tmp" "$target"
+  if ! printf '%s' "$content" > "$tmp" || ! chmod "$mode" "$tmp" || ! mv -f "$tmp" "$target"; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 t3t_save_config() {
@@ -287,35 +399,85 @@ t3t_json_string_field() {
     python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); v=d.get(sys.argv[1]); print(v if isinstance(v,str) else "", end="")' "$key" <<<"$json" 2>/dev/null
     return 0
   fi
-  # Pure bash/awk fallback for simple JSON string values.
-  printf '%s' "$json" | awk -v k="\"${key}\"" '
+  # Pure awk fallback that tracks brace depth and matches top-level keys only.
+  printf '%s' "$json" | awk -v target="$key" '
+    BEGIN {
+      RS = "\0"
+    }
     {
-      idx = index($0, k)
-      if (idx > 0) {
-        rest = substr($0, idx + length(k))
-        if (match(rest, /^[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"/)) {
-          m = substr(rest, RSTART, RLENGTH)
-          sub(/^[[:space:]]*:[[:space:]]*"/, "", m)
-          sub(/"$/, "", m)
-          out = ""
-          n = length(m)
-          for (i = 1; i <= n; i++) {
-            c = substr(m, i, 1)
-            if (c == "\\" && i < n) {
+      s = $0
+      n = length(s)
+      depth = 0
+      i = 1
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "{" || c == "[") {
+          depth++
+          i++
+          continue
+        }
+        if (c == "}" || c == "]") {
+          depth--
+          i++
+          continue
+        }
+        if (c == "\"") {
+          # Parse JSON string literal.
+          i++
+          str = ""
+          while (i <= n) {
+            ch = substr(s, i, 1)
+            if (ch == "\\" && i < n) {
               i++
-              nxt = substr(m, i, 1)
-              if (nxt == "\"" || nxt == "\\" || nxt == "/") out = out nxt
-              else if (nxt == "n") out = out "\n"
-              else if (nxt == "r") out = out "\r"
-              else if (nxt == "t") out = out "\t"
-              else out = out "\\" nxt
+              nxt = substr(s, i, 1)
+              if (nxt == "\"" || nxt == "\\" || nxt == "/") str = str nxt
+              else if (nxt == "n") str = str "\n"
+              else if (nxt == "r") str = str "\r"
+              else if (nxt == "t") str = str "\t"
+              else str = str "\\" nxt
+              i++
+            } else if (ch == "\"") {
+              i++
+              break
             } else {
-              out = out c
+              str = str ch
+              i++
             }
           }
-          printf "%s", out
-          exit 0
+          # Look ahead past whitespace to see if this string is an object key.
+          j = i
+          while (j <= n && substr(s, j, 1) ~ /[ \t\r\n]/) j++
+          if (depth == 1 && substr(s, j, 1) == ":") {
+            k = j + 1
+            while (k <= n && substr(s, k, 1) ~ /[ \t\r\n]/) k++
+            if (str == target && substr(s, k, 1) == "\"") {
+              k++
+              val = ""
+              while (k <= n) {
+                vc = substr(s, k, 1)
+                if (vc == "\\" && k < n) {
+                  k++
+                  vn = substr(s, k, 1)
+                  if (vn == "\"" || vn == "\\" || vn == "/") val = val vn
+                  else if (vn == "n") val = val "\n"
+                  else if (vn == "r") val = val "\r"
+                  else if (vn == "t") val = val "\t"
+                  else val = val "\\" vn
+                  k++
+                } else if (vc == "\"") {
+                  break
+                } else {
+                  val = val vc
+                  k++
+                }
+              }
+              printf "%s", val
+              exit 0
+            }
+          }
+          continue
         }
+        i++
       }
     }
   '
@@ -351,20 +513,33 @@ t3t_base_url() {
 # Normalize a port number or URL into an HTTP(S) URL for WebApp open/test commands.
 t3t_resolve_webapp_url() {
   local target="$1"
+  [ -n "$target" ] || return 1
+  ! t3t_has_control_chars "$target" || return 1
+  case "$target" in
+    *[[:space:]]*) return 1 ;;
+  esac
   if t3t_is_port "$target"; then
     printf 'http://127.0.0.1:%s' "$target"
     return 0
   fi
   case "$target" in
-    http://* | https://*)
+    http://?*)
       printf '%s' "$target"
       return 0
       ;;
-    localhost:* | 127.*:* | '[::1]':*)
+    https://?*)
+      printf '%s' "$target"
+      return 0
+      ;;
+    localhost:* | '[::1]':*)
       printf 'http://%s' "$target"
       return 0
       ;;
     *)
+      if [[ "$target" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{1,5}(/.*)?$ ]]; then
+        printf 'http://%s' "$target"
+        return 0
+      fi
       return 1
       ;;
   esac

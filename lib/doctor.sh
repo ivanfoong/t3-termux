@@ -165,8 +165,8 @@ t3t_cmd_doctor() {
   # 7. Running server check
   local host="$T3_TERMUX_HOST" port="$T3_TERMUX_PORT"
   if t3t_reconcile_running_pid >/dev/null 2>&1; then
-    host="$(t3t_read_meta_field HOST || printf '%s' "$T3_TERMUX_HOST")"
-    port="$(t3t_read_meta_field PORT || printf '%s' "$T3_TERMUX_PORT")"
+    host="$(t3t_read_meta_host)"
+    port="$(t3t_read_meta_port)"
   fi
   if t3t_sandbox_probe_health "$host" "$port" >/dev/null 2>&1; then
     doc_ok "T3 Code server healthy at $(t3t_base_url "$host" "$port")"

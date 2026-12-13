@@ -53,10 +53,48 @@ t3t_read_meta_field() {
   awk -F= -v k="$key" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$meta_file"
 }
 
+t3t_pid_start_time() {
+  local pid="$1"
+  [ -r "/proc/${pid}/stat" ] || return 1
+  # Field 22 of /proc/<pid>/stat is starttime in clock ticks (after the closing ')' of comm).
+  awk '{ sub(/^[^)]*\) /, ""); print $20 }' "/proc/${pid}/stat" 2>/dev/null
+}
+
+t3t_read_meta_host() {
+  local val
+  val="$(t3t_read_meta_field HOST 2>/dev/null || true)"
+  if [ -n "$val" ] && t3t_is_safe_host "$val"; then
+    printf '%s' "$val"
+  else
+    printf '%s' "$T3_TERMUX_HOST"
+  fi
+}
+
+t3t_read_meta_port() {
+  local val
+  val="$(t3t_read_meta_field PORT 2>/dev/null || true)"
+  if [ -n "$val" ] && t3t_is_port "$val"; then
+    printf '%s' "$val"
+  else
+    printf '%s' "$T3_TERMUX_PORT"
+  fi
+}
+
+t3t_read_meta_lan() {
+  local val
+  val="$(t3t_read_meta_field LAN 2>/dev/null || true)"
+  if [ -n "$val" ] && t3t_is_bool "$val"; then
+    printf '%s' "$val"
+  else
+    printf '%s' "$T3_TERMUX_LAN"
+  fi
+}
+
 # Reconcile stale PID/meta files left by crashes or Android process kills.
+# Verifies /proc/<pid>/stat start time when recorded to guard against PID recycling.
 # Prints live PID and returns 0 if running; cleans up stale state and returns 1 otherwise.
 t3t_reconcile_running_pid() {
-  local pid_file meta_file pid
+  local pid_file meta_file pid recorded_start actual_start
   pid_file="$(t3t_pid_file)"
   meta_file="$(t3t_meta_file)"
   if ! pid="$(t3t_read_pid)"; then
@@ -64,6 +102,16 @@ t3t_reconcile_running_pid() {
     return 1
   fi
   if t3t_pid_alive "$pid"; then
+    recorded_start="$(t3t_read_meta_field START_TIME 2>/dev/null || true)"
+    if [ -n "$recorded_start" ]; then
+      actual_start="$(t3t_pid_start_time "$pid" 2>/dev/null || true)"
+      if [ -n "$actual_start" ] && [ "$actual_start" != "$recorded_start" ]; then
+        t3t_warn "Stale PID ${pid} was recycled by another process; cleaning PID state without signaling."
+        rm -f "$pid_file" "$meta_file"
+        t3t_release_wakelock
+        return 1
+      fi
+    fi
     printf '%s' "$pid"
     return 0
   fi
@@ -134,7 +182,12 @@ t3t_lifecycle_start() {
     t3t_die "server process (pid ${existing_pid}) is running but did not respond at $(t3t_base_url "$host" "$port"). Run 't3-termux restart' or check 't3-termux logs'."
   fi
 
+  if [ "$lan" = "true" ] || ! t3t_is_loopback_host "$host"; then
+    t3t_warn "Exposing cleartext HTTP on non-loopback network (${host}:${port}, lan=${lan}). Prefer Tailscale or 't3-termux connect' on untrusted Wi-Fi."
+  fi
+
   mkdir -p "$T3_TERMUX_STATE_DIR"
+  chmod 0700 "$T3_TERMUX_STATE_DIR" 2>/dev/null || true
 
   if [ "$foreground" = "true" ]; then
     t3t_acquire_wakelock
@@ -165,7 +218,9 @@ t3t_lifecycle_start() {
   pid_file="$(t3t_pid_file)"
   meta_file="$(t3t_meta_file)"
 
-  # Rotate log if it exceeds 5 MiB.
+  # Refuse to follow a symlinked log file and enforce 0600 permissions before appending.
+  [ ! -L "$log_file" ] || t3t_die "refusing to append to symlinked log file: ${log_file}"
+  [ ! -L "${log_file}.1" ] || t3t_die "refusing to rotate over symlinked log file: ${log_file}.1"
   if [ -f "$log_file" ]; then
     local log_bytes
     log_bytes="$(wc -c < "$log_file" 2>/dev/null || printf 0)"
@@ -173,6 +228,8 @@ t3t_lifecycle_start() {
       mv -f "$log_file" "${log_file}.1"
     fi
   fi
+  (umask 077; : >> "$log_file")
+  chmod 0600 "$log_file" 2>/dev/null || true
 
   t3t_acquire_wakelock
 
@@ -204,10 +261,12 @@ t3t_lifecycle_start() {
   fi
 
   t3t_write_file_atomic "$pid_file" "${child_pid}"$'\n' 0600
-  local started_at
+  local started_at start_time
   started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || printf unknown)"
+  start_time="$(t3t_pid_start_time "$child_pid" 2>/dev/null || true)"
   t3t_write_file_atomic "$meta_file" "$(cat <<EOF
 PID=${child_pid}
+START_TIME=${start_time}
 HOST=${host}
 PORT=${port}
 LAN=${lan}
@@ -296,9 +355,9 @@ t3t_lifecycle_status() {
 
   if pid="$(t3t_reconcile_running_pid)"; then
     running="true"
-    host="$(t3t_read_meta_field HOST || printf '%s' "$T3_TERMUX_HOST")"
-    port="$(t3t_read_meta_field PORT || printf '%s' "$T3_TERMUX_PORT")"
-    lan="$(t3t_read_meta_field LAN || printf '%s' "$T3_TERMUX_LAN")"
+    host="$(t3t_read_meta_host)"
+    port="$(t3t_read_meta_port)"
+    lan="$(t3t_read_meta_lan)"
   fi
 
   if probe_json="$(t3t_sandbox_probe_health "$host" "$port" 2>/dev/null)"; then
@@ -342,6 +401,7 @@ t3t_lifecycle_logs() {
       *) t3t_die "unknown logs option: $1" ;;
     esac
   done
+  t3t_is_positive_int "$lines" || t3t_die "invalid --lines '${lines}' (expected positive integer)"
   local log_file
   log_file="$(t3t_log_file)"
   [ -f "$log_file" ] || t3t_die "no log file yet at ${log_file}"
@@ -366,19 +426,21 @@ t3t_lifecycle_service() {
     install)
       local bin_path="${T3T_BIN_PATH:-$(command -v t3-termux || printf '%s' "$0")}"
       mkdir -p "${svc_dir}/log"
+      chmod 0700 "$svc_dir" "${svc_dir}/log" 2>/dev/null || true
       t3t_write_file_atomic "${svc_dir}/run" "$(cat <<EOF
 #!/usr/bin/env bash
 exec 2>&1
 export T3_TERMUX_CONFIG=$(t3t_shell_quote "$T3_TERMUX_CONFIG")
 exec $(t3t_shell_quote "$bin_path") start --foreground
 EOF
-)"$'\n' 0755
+)"$'\n' 0700
       t3t_write_file_atomic "${svc_dir}/log/run" "$(cat <<EOF
 #!/usr/bin/env sh
 exec svlogd -tt $(t3t_shell_quote "${T3_TERMUX_STATE_DIR}/svlog")
 EOF
-)"$'\n' 0755
+)"$'\n' 0700
       mkdir -p "${T3_TERMUX_STATE_DIR}/svlog"
+      chmod 0700 "${T3_TERMUX_STATE_DIR}/svlog" 2>/dev/null || true
       if command -v sv-enable >/dev/null 2>&1; then
         sv-enable t3-termux >/dev/null 2>&1 || true
       fi
@@ -427,7 +489,7 @@ termux-wake-lock >/dev/null 2>&1 || true
 export T3_TERMUX_CONFIG=$(t3t_shell_quote "$T3_TERMUX_CONFIG")
 $(t3t_shell_quote "$bin_path") start
 EOF
-)"$'\n' 0755
+)"$'\n' 0700 0700
       t3t_log "Installed Termux:Boot startup script at ${boot_file}."
       ;;
     uninstall)

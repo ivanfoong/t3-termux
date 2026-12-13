@@ -63,7 +63,7 @@ t3t_sandbox_prepare_binds() {
   if [ "$T3_TERMUX_BROWSER_ENABLED" = "true" ] && ! t3t_sandbox_is_modern_proot; then
     local shm_dir="${T3_TERMUX_STATE_DIR}/shm"
     mkdir -p "$shm_dir"
-    chmod 1777 "$shm_dir" 2>/dev/null || chmod 0755 "$shm_dir" 2>/dev/null || true
+    chmod 0700 "$shm_dir" 2>/dev/null || true
     T3T_BIND_ARGS+=(--bind "${shm_dir}:/dev/shm")
   fi
   if [ "$T3_TERMUX_BIND_STORAGE" = "true" ]; then
@@ -78,9 +78,10 @@ t3t_sandbox_prepare_binds() {
     T3T_BIND_ARGS+=(--bind "${HOME}:/mnt/termux-home")
   fi
   if [ -n "$T3_TERMUX_EXTRA_BINDS" ]; then
+    local -a extra_binds=()
     local entry
-    local IFS=','
-    for entry in $T3_TERMUX_EXTRA_BINDS; do
+    IFS=',' read -r -a extra_binds <<< "$T3_TERMUX_EXTRA_BINDS"
+    for entry in "${extra_binds[@]}"; do
       [ -n "$entry" ] || continue
       T3T_BIND_ARGS+=(--bind "$entry")
     done
@@ -90,6 +91,9 @@ t3t_sandbox_prepare_binds() {
 t3t_sandbox_prepare_login_args() {
   T3T_LOGIN_ARGS=(login "$T3_TERMUX_DISTRO")
   if t3t_is_termux; then
+    T3T_LOGIN_ARGS+=(--isolated)
+  elif command -v proot-distro >/dev/null 2>&1 &&
+    proot-distro login --help 2>&1 | grep -q -- '--isolated'; then
     T3T_LOGIN_ARGS+=(--isolated)
   fi
 }
@@ -125,7 +129,7 @@ t3t_sandbox_exec_root() {
   t3t_require_proot_distro
   t3t_sandbox_prepare_login_args
   t3t_sandbox_prepare_binds
-  proot-distro "${T3T_LOGIN_ARGS[@]}" "${T3T_BIND_ARGS[@]}" -- /bin/sh -eu -c "$script" _ "$@"
+  proot-distro "${T3T_LOGIN_ARGS[@]}" "${T3T_BIND_ARGS[@]}" -- /bin/bash -euo pipefail -c "$script" _ "$@"
 }
 
 t3t_sandbox_exec_user() {
@@ -170,7 +174,7 @@ t3t_sandbox_install_browser_deps() {
       done
       return 1
     }
-    pkgs=""
+    pkgs=()
     for group in \
       "libnss3" \
       "libnspr4" \
@@ -197,12 +201,13 @@ t3t_sandbox_install_browser_deps() {
       "fontconfig" \
       "fonts-liberation"
     do
-      # shellcheck disable=SC2086
-      chosen="$(pick_pkg $group || true)"
-      [ -n "$chosen" ] && pkgs="$pkgs $chosen"
+      read -r -a candidates <<< "$group"
+      chosen="$(pick_pkg "${candidates[@]}" || true)"
+      [ -n "$chosen" ] && pkgs+=("$chosen")
     done
-    # shellcheck disable=SC2086
-    apt-get install -y --no-install-recommends $pkgs
+    if [ "${#pkgs[@]}" -gt 0 ]; then
+      apt-get install -y --no-install-recommends "${pkgs[@]}"
+    fi
     if command -v fc-cache >/dev/null 2>&1; then
       fc-cache -f >/dev/null 2>&1 || true
     fi
@@ -249,11 +254,13 @@ except Exception:
     raise
 PY
     elif [ ! -f "$settings_file" ]; then
+      esc_name="${env_name//\\/\\\\}"
+      esc_name="${esc_name//\"/\\\"}"
       tmp="$(mktemp "${settings_dir}/.settings.XXXXXX")"
       if [ "$browser_enabled" = "true" ]; then
-        printf "{\n  \"enableAgentBrowserAccess\": true,\n  \"environmentName\": \"%s\"\n}\n" "$env_name" > "$tmp"
+        printf "{\n  \"enableAgentBrowserAccess\": true,\n  \"environmentName\": \"%s\"\n}\n" "$esc_name" > "$tmp"
       else
-        printf "{\n  \"environmentName\": \"%s\"\n}\n" "$env_name" > "$tmp"
+        printf "{\n  \"environmentName\": \"%s\"\n}\n" "$esc_name" > "$tmp"
       fi
       chmod 0600 "$tmp"
       mv -f "$tmp" "$settings_file"
@@ -277,7 +284,11 @@ t3t_sandbox_install_t3() {
     if [ -n "$version" ]; then
       export T3CODE_VERSION="$version"
     fi
-    curl -fsSL "$install_url" | sh
+    installer_tmp="$(mktemp)"
+    trap '\''rm -f "$installer_tmp"'\'' EXIT
+    curl -fsSL -- "$install_url" -o "$installer_tmp"
+    [ -s "$installer_tmp" ] || { echo "Downloaded T3 installer was empty" >&2; exit 1; }
+    sh "$installer_tmp"
     t3 --version
   ' "$T3_TERMUX_INSTALL_URL" "$T3_TERMUX_T3_CHANNEL" "$T3_TERMUX_T3_VERSION" "$force"
 }
@@ -324,19 +335,14 @@ t3t_sandbox_setup() {
     export DEBIAN_FRONTEND=noninteractive
     if command -v apt-get >/dev/null 2>&1; then
       apt-get update -qq
-      base_pkgs="ca-certificates curl git bash openssh-client procps sudo tar xz-utils"
+      base_pkgs=(ca-certificates curl git bash openssh-client procps tar xz-utils)
       if [ "$webapp_tools" = "true" ]; then
-        base_pkgs="$base_pkgs nodejs npm python3 lsof iproute2"
+        base_pkgs+=(nodejs npm python3 lsof iproute2)
       fi
-      # shellcheck disable=SC2086
-      apt-get install -y --no-install-recommends $base_pkgs
+      apt-get install -y --no-install-recommends "${base_pkgs[@]}"
     fi
     if ! id -u "$sandbox_user" >/dev/null 2>&1; then
       useradd -m -s /bin/bash "$sandbox_user"
-    fi
-    if [ -d /etc/sudoers.d ]; then
-      printf "%s ALL=(ALL) NOPASSWD:ALL\n" "$sandbox_user" > "/etc/sudoers.d/${sandbox_user}"
-      chmod 0440 "/etc/sudoers.d/${sandbox_user}"
     fi
     mkdir -p "/home/${sandbox_user}/.local/bin" "/home/${sandbox_user}/.t3" "$workspace_dir"
     chown -R "${sandbox_user}:${sandbox_user}" "/home/${sandbox_user}" "$workspace_dir" 2>/dev/null || true
@@ -359,7 +365,7 @@ t3t_sandbox_probe_health() {
   local port="${2:-$T3_TERMUX_PORT}"
   local url body
   url="$(t3t_base_url "$host" "$port")/.well-known/t3/environment"
-  body="$(curl -fsS --max-time 2 "$url" 2>/dev/null)" || return 1
+  body="$(curl -fsS --max-time 2 -- "$url" 2>/dev/null)" || return 1
   case "$body" in
     *'"environmentId"'*) printf '%s' "$body"; return 0 ;;
     *) return 1 ;;

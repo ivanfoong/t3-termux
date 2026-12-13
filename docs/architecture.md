@@ -19,7 +19,7 @@ The tradeoff is `ptrace` syscall overhead from `proot` and ~300 MB of rootfs sto
 
 ## Non-root sandbox user
 
-`proot-distro` defaults to fake `uid 0` (root). T3 Code and tools such as `claude` and Chromium warn against or reject running as root. `t3-termux setup` creates a non-root user (`t3` by default) with passwordless `sudo` and runs `t3`, agents, and interactive shells as that user.
+`proot-distro` defaults to fake `uid 0` (root). T3 Code and tools such as `claude` and Chromium warn against or reject running as root. `t3-termux setup` creates a non-root user (`t3` by default, without passwordless `sudo`) and runs `t3`, agents, and interactive shells as that user. Use `proot-distro login <distro>` from Termux when root package administration is needed.
 
 ## Loopback networking and Android pairing
 
@@ -46,8 +46,9 @@ Any WebApp listening on `127.0.0.1:<port>` inside the sandbox is reachable both 
 `proot` isolates filesystem paths and environment variables, not Linux kernel UIDs. Processes inside the Debian rootfs run under Android's Termux app UID, and `T3CODE_SERVER_BROWSER_SANDBOX=0` disables Chromium's internal sandbox so it can launch under `proot`.
 
 - Treat the Termux sandbox as an isolated development workspace, not a hardened security boundary against untrusted code.
+- Because Android apps in the same profile share `127.0.0.1`, a hostile app on the device could squat port `3773` while `t3-termux` is stopped. `t3-termux pair` warns when `/.well-known/t3/environment` answers without a tracked server PID, and `t3-termux stop` checks `/proc/<pid>/stat` start time before signaling to avoid PID-reuse accidents.
 - Keep `T3_TERMUX_BIND_STORAGE=false` and `T3_TERMUX_BIND_TERMUX_HOME=false` unless you want agents to access `/mnt/sdcard` or Termux `$HOME`.
-- Keep `T3_TERMUX_HOST=127.0.0.1` and `T3_TERMUX_LAN=false` unless you want devices on your local network to reach the pairing endpoint.
+- Keep `T3_TERMUX_HOST=127.0.0.1` and `T3_TERMUX_LAN=false` unless you want devices on your local network to reach the pairing endpoint over cleartext HTTP.
 
 ## Lifecycle and idempotency
 

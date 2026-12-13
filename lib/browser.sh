@@ -76,9 +76,21 @@ t3t_cmd_browser() {
     test)
       t3t_sandbox_is_installed || t3t_die "sandbox '${T3_TERMUX_DISTRO}' is not installed. Run 't3-termux setup' first."
       local target_url=""
-      if [ $# -gt 0 ]; then
-        target_url="$(t3t_resolve_webapp_url "$1")" ||
-          t3t_die "invalid port or URL '$1' (pass a port like 5173 or an http(s):// URL)"
+      local allow_remote="false"
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --allow-remote) allow_remote="true"; shift ;;
+          -*) t3t_die "unknown browser test option: $1" ;;
+          *)
+            [ -z "$target_url" ] || t3t_die "usage: t3-termux browser test [--allow-remote] [port-or-url]"
+            target_url="$(t3t_resolve_webapp_url "$1")" ||
+              t3t_die "invalid port or URL '$1' (pass a port like 5173 or an http(s):// URL)"
+            shift
+            ;;
+        esac
+      done
+      if [ -n "$target_url" ] && [ "$allow_remote" != "true" ] && ! t3t_is_loopback_url "$target_url"; then
+        t3t_die "refusing to load non-loopback URL '${target_url}' in --no-sandbox Chromium without --allow-remote"
       fi
       t3t_sandbox_exec_user '
         target_url="$1"
@@ -141,7 +153,7 @@ JS
           target_url="http://127.0.0.1:${test_port}/"
         fi
 
-        http_body="$(curl -fsS --max-time 5 "$target_url")"
+        http_body="$(curl -fsS --max-time 5 -- "$target_url")"
         printf "HTTP probe:     PASS (%s, %d bytes)\n" "$target_url" "${#http_body}"
 
         chrome_bin=""
@@ -158,7 +170,7 @@ JS
         fi
 
         if [ -n "$chrome_bin" ]; then
-          dom="$("$chrome_bin" --headless --no-sandbox --disable-gpu --dump-dom "$target_url" 2>/dev/null)"
+          dom="$("$chrome_bin" --headless --no-sandbox --disable-gpu --dump-dom -- "$target_url" 2>/dev/null)"
           if [ -n "$server_pid" ]; then
             if printf "%s" "$dom" | grep -q "js-ok"; then
               printf "Browser render: PASS (%s)\n" "$chrome_bin"

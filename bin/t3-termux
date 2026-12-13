@@ -107,6 +107,10 @@ t3t_cmd_uninstall() {
   t3t_lifecycle_service uninstall >/dev/null 2>&1 || true
   t3t_lifecycle_boot uninstall >/dev/null 2>&1 || true
   if [ "$purge" = "true" ]; then
+    t3t_is_safe_managed_dir "$T3_TERMUX_STATE_DIR" ||
+      t3t_die "refusing to purge unsafe T3_TERMUX_STATE_DIR: '${T3_TERMUX_STATE_DIR}'"
+    [ ! -L "$T3_TERMUX_STATE_DIR" ] ||
+      t3t_die "refusing to purge symlinked T3_TERMUX_STATE_DIR: '${T3_TERMUX_STATE_DIR}'"
     if t3t_sandbox_is_installed && command -v proot-distro >/dev/null 2>&1; then
       t3t_log "Removing proot-distro rootfs '${T3_TERMUX_DISTRO}'..."
       proot-distro remove "$T3_TERMUX_DISTRO"

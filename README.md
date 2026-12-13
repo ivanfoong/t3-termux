@@ -40,7 +40,7 @@ cd t3-termux
 ./install.sh
 ```
 
-Or install without cloning:
+Or install without cloning (optionally pin a commit/tag with `T3_TERMUX_REF` and digest with `T3_TERMUX_SHA256`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ivanfoong/t3-termux/main/install.sh | bash
@@ -116,10 +116,10 @@ Because Android shares `127.0.0.1` across apps in the same user profile, any Web
 | `t3-termux restart [options]` | Stop and start the sandbox server. |
 | `t3-termux status [--json]` | Report sandbox install state, PID, health endpoint, and environment id. |
 | `t3-termux logs [-f] [-n <lines>]` | Print or follow server logs. |
-| `t3-termux pair [options]` | Mint a one-time pairing token and open T3 Code Android. Options: `--browser`, `--host`, `--ttl`, `--label`, `--variant production\|preview\|development`, `--no-open`, `--json`. |
-| `t3-termux web [options]` | Start the server if stopped and open T3 Code's Web UI signed in inside Android's browser. Options: `--no-start`, `--no-pair`, `--no-open`, `--host`, `--ttl`, `--label`, `--json`. |
+| `t3-termux pair [options]` | Mint a one-time pairing token and open T3 Code Android. Options: `--browser`, `--host`, `--ttl`, `--label`, `--variant production\|preview\|development`, `--no-clipboard`, `--no-open`, `--json`. |
+| `t3-termux web [options]` | Start the server if stopped and open T3 Code's Web UI signed in inside Android's browser. Options: `--no-start`, `--no-pair`, `--no-clipboard`, `--no-open`, `--host`, `--ttl`, `--label`, `--json`. |
 | `t3-termux connect [args...]` | Run `t3 connect` inside the sandbox for remote T3 Connect access. |
-| `t3-termux browser setup\|status\|test [port\|url]` | Configure, inspect, or smoke-test headless browser and WebApp support. |
+| `t3-termux browser setup\|status\|test [--allow-remote] [port\|url]` | Configure, inspect, or smoke-test headless browser and WebApp support (`test` restricts to loopback unless `--allow-remote` is passed). |
 | `t3-termux ports` | List listening TCP ports inside the sandbox. |
 | `t3-termux open <port\|url>` | Open a sandbox WebApp URL in Android's browser. |
 | `t3-termux shell` | Open an interactive bash shell inside the Linux sandbox as the non-root sandbox user. |
@@ -177,9 +177,12 @@ For supervised restarts, install `termux-services` (`pkg install termux-services
 `proot` isolates filesystem paths and environment variables, not Linux kernel UIDs. Processes inside the Debian container execute under Termux's Android UID, and `T3CODE_SERVER_BROWSER_SANDBOX=0` disables Chromium's internal sandbox so it can start under `proot`.
 
 - Treat the container as an isolated development workspace, not a hardened sandbox against hostile code.
-- Keep `T3_TERMUX_HOST=127.0.0.1` and `T3_TERMUX_LAN=false` unless you want devices on your Wi-Fi or tailnet to reach the pairing port.
+- The non-root sandbox user (`t3`) does not receive passwordless `sudo`. Run `proot-distro login debian` directly from Termux if you need root access for system packages.
+- Android apps in the same user profile share `127.0.0.1`. While `t3-termux` is stopped, another hostile app on the same device could bind port `3773`; `t3-termux pair` warns if the port answers without a tracked `t3-termux` PID.
+- Pass `--no-clipboard` to `pair` or `web` if you do not want the one-time pairing URL copied to Android's clipboard. `t3-termux web` passes the one-time pairing URL through Android's `VIEW` intent to launch your browser.
+- Keep `T3_TERMUX_HOST=127.0.0.1` and `T3_TERMUX_LAN=false` unless you want devices on your Wi-Fi or tailnet to reach the pairing port over cleartext HTTP.
 - Keep `T3_TERMUX_BIND_STORAGE=false` and `T3_TERMUX_BIND_TERMUX_HOME=false` unless you want agents to read or write `/mnt/sdcard` or Termux `$HOME`.
-- `config.env` is parsed line-by-line against an explicit key whitelist without `source` or `eval`.
+- `config.env` is parsed line-by-line against an explicit key whitelist without `source` or `eval`. `T3_TERMUX_INSTALL_URL` must be an `https://` URL.
 
 ## Configuration
 
