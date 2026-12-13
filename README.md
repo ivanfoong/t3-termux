@@ -43,7 +43,7 @@ t3-termux start
 t3-termux pair
 ```
 
-`t3-termux pair` mints a one-time pairing token for `http://127.0.0.1:3773`, copies the Pairing URL to the Android clipboard when `termux-clipboard-set` is available, and opens **Add Environment** (`t3code://connections/new?mode=direct`) in T3 Code Android. Paste the Pairing URL into the **Host** field (T3 Code Android fills both Host and Code automatically) and tap Add.
+`t3-termux pair` mints a one-time pairing token for `http://127.0.0.1:3773`, copies the Pairing URL to the Android clipboard (via `termux-clipboard-set` or OSC 52), and opens **Add environment** (`t3code://connections/new?mode=direct`) in T3 Code Android. Store builds intentionally block deep-link autofill for security, so paste the Pairing URL into the **Address** field (T3 Code Android splits it into **Address** and **Code** automatically) and tap the checkmark.
 
 ## Run WebApps and test in the browser
 

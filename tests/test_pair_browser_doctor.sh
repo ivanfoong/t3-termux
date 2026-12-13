@@ -161,7 +161,7 @@ assert_eq "t3code-dev://connections/new?mode=direct&pairingUrl=http%3A%2F%2F127.
 
 # 2. Pair command mints token, launches Android intent via `am start`, and prints details.
 pair_out="$(t3t_cmd_pair)"
-assert_contains "$pair_out" "Token:        tok_secret_123" "pair token output"
+assert_contains "$pair_out" "Code:         tok_secret_123" "pair token output"
 assert_contains "$pair_out" "t3code://connections/new?mode=direct" "pair app link output"
 am_call="$(cat "$AM_LOG")"
 assert_contains "$am_call" "android.intent.action.VIEW" "am start intent"

@@ -28,6 +28,14 @@ t3t_copy_clipboard() {
   if command -v termux-clipboard-set >/dev/null 2>&1; then
     printf '%s' "$text" | termux-clipboard-set >/dev/null 2>&1 && return 0
   fi
+  if [ -t 1 ] && command -v base64 >/dev/null 2>&1; then
+    local b64
+    b64="$(printf '%s' "$text" | base64 | tr -d '\r\n')"
+    if [ -n "$b64" ]; then
+      printf '\033]52;c;%s\a' "$b64"
+      return 0
+    fi
+  fi
   return 1
 }
 
@@ -131,17 +139,17 @@ t3t_cmd_pair() {
   fi
 
   if [ "$opened" = "true" ]; then
-    t3t_log "Opened Add Environment in T3 Code Android (${android_pkg})."
+    t3t_log "Opened Add environment in T3 Code Android (${android_pkg})."
   fi
   if [ "$copied" = "true" ]; then
-    t3t_log "Copied Pairing URL to clipboard. Paste it into the Host field (fills Host and Code), then tap Add."
+    t3t_log "Copied Pairing URL to clipboard. Paste it into the Address field (fills Address and Code), then tap the checkmark."
   else
-    t3t_log "Copy the Pairing URL below and paste it into the Host field in T3 Code Android (fills Host and Code)."
+    t3t_log "Copy the Pairing URL below and paste it into the Address field in T3 Code Android (fills Address and Code), then tap the checkmark."
   fi
 
   printf '\n'
-  printf 'Host:         %s\n' "$base_url"
-  printf 'Token:        %s\n' "$token"
+  printf 'Address:      %s\n' "$base_url"
+  printf 'Code:         %s\n' "$token"
   printf 'Pairing URL:  %s\n' "$pair_url"
   printf 'App link:     %s\n' "$app_link"
   if [ -n "$expires_at" ]; then
